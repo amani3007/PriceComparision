@@ -38,18 +38,18 @@ class FreeProductIdentifier:
         """Main function to identify product using free OCR"""
         try:
             # Step 1: Preprocess image for better OCR
-            processed_image = self._preprocess_image(image_path)
-            
-            # Step 2: Extract text using Tesseract OCR
-            extracted_text = self._extract_text_tesseract(processed_image)
-            
-            # Step 3: Find product name from extracted text
-            if extracted_text:
-                product_name = self._find_product_name(extracted_text)
-                if product_name:
-                    return product_name, None
-            
-            return None, "Could not identify product from image"
+            processed = self._preprocess_image(image_path)
+            inverted = cv2.bitwise_not(processed)
+            results = []
+            for img in [processed, inverted]:
+                text = self._extract_text_tesseract(img)
+                if text:
+                    results.append(text)
+            combined_text = " ".join(results)
+            product_name = self._find_product_name(combined_text)
+            if product_name:
+                return product_name, None
+            return None, "Could not identify product from image."
             
         except Exception as e:
             return None, f"Error during identification: {str(e)}"
@@ -59,28 +59,45 @@ class FreeProductIdentifier:
         # Read image
         img = cv2.imread(image_path)
         
+        # Resize (standardize inpu size for OCR)
+        img = cv2.resize(img, (0,0), fx=1.5, fy=1.5)
         # Convert to grayscale
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        
-        # Apply denoising
-        denoised = cv2.fastNlMeansDenoising(gray)
-        
-        # Apply threshold to get better contrast
-        _, thresh = cv2.threshold(denoised, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-        
-        return thresh
-    
+
+        # Adaptive threshold (better for varying lighting)
+        thresh = cv2.adaptiveThreshold(
+            gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+            cv2.THRESH_BINARY, 31, 2
+        )
+        # Sharpen text
+        kernel = np.array([[0, -1, 0],
+                           [-1, 5, -1],
+                           [0, -1, 0]])
+        sharpened = cv2.filter2D(thresh, -1, kernel)
+        return sharpened
+
     def _extract_text_tesseract(self, processed_image):
         """Extract text using Tesseract OCR"""
         try:
-            # Configure Tesseract for better text detection
-            custom_config = r'--oem 3 --psm 6'
-            extracted_text = pytesseract.image_to_string(processed_image, config=custom_config)
-            return extracted_text.strip()
-            
+            configs = [
+                r'--oem 3 --psm 6',
+                r'--oem 3 --psm 7',
+                r'--oem 3 --psm 11'
+
+            ]
+            text_results = []
+            for config in configs:
+                text = pytesseract.image_to_string(processed_image, config=config)
+                if text.strip():
+                    text_results.append(text.strip())
+            if not text_results:
+                return None
+                # Return the longest meaningful text
+            return max(text_results, key=len)
         except Exception as e:
             st.error(f"OCR extraction failed: {e}")
             return None
+            
     
     def _find_product_name(self, text):
         """Find product name from extracted text"""
@@ -88,26 +105,30 @@ class FreeProductIdentifier:
             return None
             
         lines = [line.strip() for line in text.split('\n') if line.strip()]
-        
-        # Score each line based on brand/category presence and length
-        scored_lines = []
-        
+
+        filtered = []
         for line in lines:
-            if len(line) < 3 or len(line) > 100:  # Skip very short/long lines
+          # Ignore lines with very few letters
+            if len(re.findall(r'[a-zA-Z]', line)) < 2:
                 continue
-                
+            # Ignore lines that are too short or too long
+            if len(line) < 3 or len(line) > 40:
+                continue
+            filtered.append(line)
+
+        lines = filtered
+        
+        candidates = []
+        for line in lines:
             score = self._calculate_line_score(line)
-            scored_lines.append({
-                'text': line,
-                'score': score
-            })
-        
-        # Return the highest scoring line
-        if scored_lines:
-            best_match = max(scored_lines, key=lambda x: x['score'])
-            if best_match['score'] > 0.2:  # Minimum confidence threshold
-                return best_match['text']
-        
+            if any(b in line.lower() for b in self.brands + self.categories):
+                score += 0.5
+            candidates.append((line, score))
+        if not candidates:
+            return None
+        best_match = max(candidates, key=lambda x: x[1])
+        if best_match[1] > 0.2:
+            return best_match[0]
         return None
     
     def _calculate_line_score(self, line):
@@ -138,8 +159,8 @@ class FreeProductIdentifier:
         
         # Avoid lines with too many special characters
         special_char_ratio = len(re.findall(r'[^a-zA-Z0-9\s]', line)) / len(line)
-        if special_char_ratio > 0.3:
-            score -= 0.2
+        if special_char_ratio > 0.2:
+            score -= 0.5
         
         return score
 
@@ -181,7 +202,7 @@ def cleanup_temp_file(file_path):
 
 # Main Streamlit App
 def main():
-    st.title("🛍️ Free AI Product Identifier")
+    st.title("🛍️ Product Identifier")
     st.write("**Milestone 1:** Upload product image to identify it (No Google API required)")
     
     # Initialize product identifier
