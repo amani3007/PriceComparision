@@ -1,85 +1,72 @@
 import streamlit as st
-from PIL import Image
-import pandas as pd
-from utils.image_processor import (
-    ProductIdentifier,
-    validate_uploaded_file,
-    save_temp_file,
-    cleanup_temp_file,
-)
-from utils.price_fetcher import fetch_prices
+import sqlite3
+import hashlib
 
-# --------- Streamlit UI ---------
-st.set_page_config(
-    page_title="AI Price Compare App",
-    page_icon="🛍️",
-    layout="centered"
-)
+# -------------------------------
+# DB SETUP
+# -------------------------------
+conn = sqlite3.connect("users.db")
+c = conn.cursor()
+c.execute("""CREATE TABLE IF NOT EXISTS users (
+                username TEXT PRIMARY KEY,
+                password TEXT
+            )""")
+conn.commit()
 
-st.title("🛍️ AI Product Price Comparison")
-st.write(
-    "Upload a product image or enter its name manually. "
-    
-)
+def hash_password(password):
+    return hashlib.sha256(password.encode()).hexdigest()
 
-# Step 1: Product Identification
-identifier = ProductIdentifier()
-uploaded_file = st.file_uploader("📸 Upload product image", type=["jpg", "jpeg", "png"])
-product_name = None
+def add_user(username, password):
+    try:
+        c.execute("INSERT INTO users (username, password) VALUES (?, ?)", 
+                  (username, hash_password(password)))
+        conn.commit()
+        return True
+    except sqlite3.IntegrityError:
+        return False
 
-if uploaded_file:
-    is_valid, message = validate_uploaded_file(uploaded_file)
-    if not is_valid:
-        st.error(f"❌ {message}")
-    else:
-        image = Image.open(uploaded_file)
-        st.image(image, caption=uploaded_file.name, width=300)
+def authenticate(username, password):
+    c.execute("SELECT password FROM users WHERE username=?", (username,))
+    record = c.fetchone()
+    if record and record[0] == hash_password(password):
+        return True
+    return False
 
-        temp_path = save_temp_file(uploaded_file)
-        with st.spinner("🔍 Identifying product from image..."):
-            try:
-                product_name, _ = identifier.identify_from_image(temp_path)
-                if product_name:
-                    st.success(f"✅ Identified Product: **{product_name}**")
-                    st.session_state["identified_product"] = product_name
-                else:
-                    st.error("❌ Could not identify product from image.")
-            finally:
-                cleanup_temp_file(temp_path)
+# -------------------------------
+# APP CONFIG
+# -------------------------------
+st.set_page_config(page_title="Login / Sign Up", page_icon="🔑")
+st.title("🔑 Welcome to Price Comparison App")
 
-# Manual input option
-manual_input = st.text_input("✍️ Or enter product name manually")
-if manual_input:
-    st.info(f"Using manually entered product: **{manual_input}**")
-    st.session_state["identified_product"] = manual_input
+# -------------------------------
+# AUTH FLOW
+# -------------------------------
+menu = st.radio("Select an option:", ["Login", "Sign Up"], horizontal=True)
 
-# Step 2: Fetch Prices
-if "identified_product" in st.session_state:
-    product_name = st.session_state["identified_product"]
-    if st.button("💰 Fetch Prices"):
-        with st.spinner(f"Fetching prices for **{product_name}**..."):
-            results = fetch_prices(product_name, headless=True)
+# ---- LOGIN ----
+if menu == "Login":
+    username = st.text_input("Username")
+    password = st.text_input("Password", type="password")
 
-        if results:
-            # Convert to DataFrame
-            df = pd.DataFrame(results)
-
-            # Highlight lowest price
-            lowest_price = df["Price"].min()
-            df["Note"] = df["Price"].apply(lambda x: "✅ Lowest Price" if x == lowest_price else "")
-
-            # Add clickable links
-            df["Link"] = df["URL"].apply(lambda x: f"[Open Link]({x})")
-
-            # Display as table
-            st.subheader("📊 Price Comparison Results")
-            st.markdown(
-                df[["Title", "Price", "Note", "Link"]].to_markdown(index=False),
-                unsafe_allow_html=True
-            )
+    if st.button("Login"):
+        if authenticate(username, password):
+            st.session_state["authenticated"] = True
+            st.session_state["username"] = username
+            st.success("✅ Login successful! Redirecting...")
+            st.switch_page("pages/2_PriceApp.py")
         else:
-            st.warning("⚠️ No results found.")
+            st.error("❌ Invalid username or password")
 
-# Debug Info
-if st.checkbox("Show Debug Info"):
-    st.json(dict(st.session_state))
+# ---- SIGN UP ----
+elif menu == "Sign Up":
+    new_user = st.text_input("Choose a username")
+    new_pass = st.text_input("Choose a password", type="password")
+    confirm_pass = st.text_input("Confirm password", type="password")
+
+    if st.button("Create Account"):
+        if new_pass != confirm_pass:
+            st.error("⚠️ Passwords do not match! Please re-enter.")
+        elif add_user(new_user, new_pass):
+            st.success("🎉 Account created successfully! Please login now.")
+        else:
+            st.error("⚠️ Username already exists, choose another.")
