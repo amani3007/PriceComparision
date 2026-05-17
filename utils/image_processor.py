@@ -396,7 +396,7 @@ import re
 
 # ------------------- Page Configuration -------------------
 st.set_page_config(
-    page_title="Price Compare App - Milestone 1",
+    page_title="Price Compare App ",
     page_icon="🛍️",
     layout="centered"
 )

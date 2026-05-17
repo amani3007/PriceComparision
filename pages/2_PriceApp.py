@@ -20,7 +20,7 @@ if "authenticated" not in st.session_state or not st.session_state["authenticate
     st.stop()
 
 st.set_page_config(page_title="Price Comparison", page_icon="🛒")
-st.title("🛒 AI Product Price Comparison")
+st.title("🛒 IntelliShop - AI Price Comparison")
 
 # Logout button
 if st.sidebar.button("🚪 Logout"):
@@ -108,7 +108,7 @@ if "identified_product" in st.session_state:
 
             st.subheader("📊 Price Comparison Results")
             st.markdown(
-                df[["Title", "Price", "Note", "Link"]].to_markdown(index=False),
+                df[["Source","Title", "Price", "Note", "Link"]].to_markdown(index=False),
                 unsafe_allow_html=True
             )
         else:
